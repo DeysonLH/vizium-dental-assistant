@@ -1,0 +1,30 @@
+# Secretos y credenciales: nunca subir
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials*.json
+# Archivos de claves (no usar *secret*: excluía src/server/core/secretbox.ts)
+*.secret
+*.secrets
+secrets.json
+secrets/
+n8n-credentials*.json
+
+# Sistema / editores
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+node_modules/
+
+# Datos locales, modelos y artefactos de build/QA
+data/
+.next/
+*.tsbuildinfo
+next-env.d.ts
+test-results/
+qa/playwright-report/
+qa/last-e2e-run.log
+apps/web/tests/fixtures/.generated/

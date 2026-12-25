@@ -1,0 +1,5 @@
+# Solo para desarrollo local: publica PostgreSQL en 127.0.0.1 (no en la red) para que la app de `npm run dev` lo use.
+# Uso: docker compose -f docker/docker-compose.yml -f docker/docker-compose.dev.yml up -d db
+services:
+  db:
+    ports: ["127.0.0.1:55432:5432"]

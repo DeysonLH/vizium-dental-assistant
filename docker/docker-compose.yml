@@ -1,0 +1,40 @@
+# Despliegue self-hosted de referencia. NO VERIFICADO en el equipo de desarrollo (sin Docker).
+# Pruebe en un servidor antes de usar con datos reales. Solo la app se publica (vía proxy TLS);
+# Postgres, Ollama y n8n quedan en la red interna.
+name: vizium
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_DB: vizium
+      POSTGRES_USER: vizium
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD}
+    volumes: [dbdata:/var/lib/postgresql/data]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U vizium"], interval: 10s, retries: 5 }
+  ollama:
+    image: ollama/ollama:latest
+    volumes: [ollama:/root/.ollama]
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:latest
+    environment:
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:?defina N8N_ENCRYPTION_KEY}
+      WEBHOOK_URL: http://n8n:5678/
+      GENERIC_TIMEZONE: America/Lima
+    volumes: [n8ndata:/home/node/.n8n]
+    ports: ["127.0.0.1:5678:5678"]   # editor solo accesible desde el servidor (túnel SSH)
+  app:
+    build: { context: ../apps/web, dockerfile: ../../docker/Dockerfile.app }
+    depends_on: { db: { condition: service_healthy } }
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgres://vizium:${POSTGRES_PASSWORD}@db:5432/vizium
+      SESSION_SECRET: ${SESSION_SECRET:?defina SESSION_SECRET}
+      INTEGRATIONS_KEY: ${INTEGRATIONS_KEY:?defina INTEGRATIONS_KEY}
+      LLM_PROVIDER: ollama
+      OLLAMA_URL: http://ollama:11434
+      OLLAMA_MODEL: qwen3:1.7b
+      N8N_BASE_URL: http://n8n:5678
+      N8N_WEBHOOK_TOKEN: ${N8N_WEBHOOK_TOKEN:?defina N8N_WEBHOOK_TOKEN}
+    volumes: [models:/app/data/models]
+    ports: ["127.0.0.1:3100:3100"]   # publique solo mediante proxy HTTPS (Caddy/Nginx)
+volumes: { dbdata: {}, ollama: {}, n8ndata: {}, models: {} }

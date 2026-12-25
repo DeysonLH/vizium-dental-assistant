@@ -1,0 +1,215 @@
+{
+  "name": "VIZIUM | Operaciones - Resumen operativo",
+  "nodes": [
+    {
+      "name": "Recibir solicitud",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.3,
+      "position": [
+        0,
+        96
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "vizium/v1/resumen-operativo",
+        "responseMode": "responseNode",
+        "options": {
+          "ignoreBots": true
+        }
+      }
+    },
+    {
+      "name": "Validar solicitud",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        224,
+        96
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "__ID_WORKFLOW_VALIDAR_SOLICITUD__",
+          "cachedResultName": "VIZIUM | Core - Validar solicitud"
+        },
+        "mode": "once",
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "headers": "={{ $json.headers }}",
+            "body": "={{ $json.body }}",
+            "expectedAction": "resumen_operativo"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "headers",
+              "displayName": "headers",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "object"
+            },
+            {
+              "id": "body",
+              "displayName": "body",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "object"
+            },
+            {
+              "id": "expectedAction",
+              "displayName": "expectedAction",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            }
+          ]
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "name": "Solicitud válida",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        448,
+        96
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.valid }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "name": "Calcular prioridades",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// Reglas deterministas de priorización (sin IA): reproducibles y auditables.\nconst { payload, idempotencyKey } = $input.first().json;\nconst appts = payload.appointments || [];\nconst overdue = payload.overduePayments || [];\nconst inv = payload.inventoryAlerts || [];\nconst sinConfirmar = appts.filter((a) => a.status === 'programada');\nconst montoVencido = overdue.reduce((s, p) => s + Number(p.balance || 0), 0);\nconst criticos = inv.filter((i) => (i.tipo || []).includes('vencido') || Number(i.stock) === 0);\nconst bajos = inv.filter((i) => (i.tipo || []).includes('stock_bajo'));\nconst prioridades = [];\nif (sinConfirmar.length) prioridades.push({ nivel: sinConfirmar.length >= 3 ? 'alta' : 'media', area: 'agenda', titulo: sinConfirmar.length + ' citas de mañana sin confirmar', accion: 'Enviar recordatorios de confirmación (requiere aprobación)' });\nif (overdue.length) prioridades.push({ nivel: montoVencido >= 500 ? 'alta' : 'media', area: 'finanzas', titulo: overdue.length + ' cobros vencidos por S/ ' + montoVencido.toFixed(2), accion: 'Revisar cobranza con recepción y registrar pagos recibidos' });\nif (criticos.length) prioridades.push({ nivel: 'alta', area: 'inventario', titulo: criticos.length + ' materiales vencidos o agotados', accion: 'Retirar vencidos y reponer de inmediato' });\nif (bajos.length) prioridades.push({ nivel: bajos.length >= 3 ? 'alta' : 'media', area: 'inventario', titulo: bajos.length + ' materiales en stock mínimo', accion: 'Preparar solicitud de compra' });\nconst orden = { alta: 0, media: 1, baja: 2 };\nprioridades.sort((a, b) => orden[a.nivel] - orden[b.nivel]);\nreturn [{ json: {\n  ok: true, workflow: 'resumen_operativo', contractVersion: 1, idempotencyKey,\n  executionId: $execution.id, clinicId: payload.clinic.id, date: payload.date,\n  resumen: { citas: appts.length, sinConfirmar: sinConfirmar.length, cobrosVencidos: overdue.length, montoVencido: Number(montoVencido.toFixed(2)), alertasInventario: inv.length },\n  prioridades, generadoEn: new Date().toISOString(),\n} }];"
+      }
+    },
+    {
+      "name": "Responder resultado",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        896,
+        0
+      ],
+      "parameters": {
+        "respondWith": "firstIncomingItem",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "name": "Responder error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        672,
+        192
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: false, error: $json.error }) }}",
+        "options": {
+          "responseCode": "={{ $json.status }}"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Recibir solicitud": {
+      "main": [
+        [
+          {
+            "node": "Validar solicitud",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validar solicitud": {
+      "main": [
+        [
+          {
+            "node": "Solicitud válida",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Solicitud válida": {
+      "main": [
+        [
+          {
+            "node": "Calcular prioridades",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Responder error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Calcular prioridades": {
+      "main": [
+        [
+          {
+            "node": "Responder resultado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "executionTimeout": 60,
+    "saveDataSuccessExecution": "all",
+    "saveDataErrorExecution": "all"
+  }
+}

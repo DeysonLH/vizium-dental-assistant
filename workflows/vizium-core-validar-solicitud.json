@@ -1,0 +1,64 @@
+{
+  "name": "VIZIUM | Core - Validar solicitud",
+  "nodes": [
+    {
+      "name": "Solicitud a validar",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "inputSource": "workflowInputs",
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "headers",
+              "type": "object"
+            },
+            {
+              "name": "body",
+              "type": "object"
+            },
+            {
+              "name": "expectedAction",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "Validar token y contrato",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// VIZIUM — validación de solicitudes entrantes (contrato v1).\n// Solo se guarda el HASH del token: el token real vive en el .env de la app, nunca en n8n ni en git.\nconst crypto = require('crypto');\nconst TOKEN_SHA256 = '__VIZIUM_TOKEN_SHA256__';\nconst MAX_SKEW_MS = 5 * 60 * 1000;\nconst MAX_ITEMS = 300;\nconst CONTRACTS = {\n  resumen_operativo: { arrays: ['appointments', 'overduePayments', 'inventoryAlerts'] },\n  recordatorios_confirmacion: { arrays: ['appointments'] },\n};\nconst UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;\n\nfunction check(headersRaw, body, expected) {\n  const h = {};\n  for (const [k, v] of Object.entries(headersRaw || {})) h[String(k).toLowerCase()] = String(v);\n  const token = h['x-vizium-token'] || '';\n  const got = crypto.createHash('sha256').update(token).digest();\n  const want = Buffer.from(TOKEN_SHA256, 'hex');\n  if (!token || !crypto.timingSafeEqual(got, want)) return { valid: false, status: 401, error: 'No autorizado' };\n  const ts = Number(h['x-vizium-timestamp']);\n  if (!Number.isFinite(ts) || Math.abs(Date.now() - ts) > MAX_SKEW_MS) return { valid: false, status: 401, error: 'Marca de tiempo fuera de rango (posible reenvío)' };\n  const idem = h['x-idempotency-key'] || '';\n  if (!/^[A-Za-z0-9:_-]{8,120}$/.test(idem)) return { valid: false, status: 400, error: 'Falta x-idempotency-key válida' };\n  if (!body || typeof body !== 'object') return { valid: false, status: 400, error: 'Cuerpo JSON requerido' };\n  if (body.contractVersion !== 1) return { valid: false, status: 400, error: 'contractVersion no soportada' };\n  if (body.action !== expected || !CONTRACTS[expected]) return { valid: false, status: 400, error: 'Acción no permitida en este endpoint' };\n  if (!body.clinic || !UUID.test(String(body.clinic.id || '')) || typeof body.clinic.name !== 'string') return { valid: false, status: 400, error: 'clinic.id/clinic.name inválidos' };\n  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(String(body.date || ''))) return { valid: false, status: 400, error: 'date debe ser YYYY-MM-DD' };\n  for (const f of CONTRACTS[expected].arrays) {\n    if (!Array.isArray(body[f])) return { valid: false, status: 400, error: f + ' debe ser una lista' };\n    if (body[f].length > MAX_ITEMS) return { valid: false, status: 413, error: f + ' excede ' + MAX_ITEMS + ' elementos' };\n  }\n  return { valid: true, status: 200, error: null, idempotencyKey: idem, payload: body };\n}\n\nreturn $input.all().map((item) => ({ json: check(item.json.headers, item.json.body, item.json.expectedAction) }));"
+      }
+    }
+  ],
+  "connections": {
+    "Solicitud a validar": {
+      "main": [
+        [
+          {
+            "node": "Validar token y contrato",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "callerPolicy": "workflowsFromSameOwner"
+  }
+}

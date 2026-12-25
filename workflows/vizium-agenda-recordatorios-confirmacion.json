@@ -1,0 +1,262 @@
+{
+  "name": "VIZIUM | Agenda - Recordatorios de confirmacion",
+  "nodes": [
+    {
+      "name": "Recibir solicitud",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.3,
+      "position": [
+        0,
+        128
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "vizium/v1/recordatorios-confirmacion",
+        "responseMode": "responseNode",
+        "options": {
+          "ignoreBots": true
+        }
+      }
+    },
+    {
+      "name": "Validar solicitud",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        224,
+        128
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "__ID_WORKFLOW_VALIDAR_SOLICITUD__",
+          "cachedResultName": "VIZIUM | Core - Validar solicitud"
+        },
+        "mode": "once",
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "headers": "={{ $json.headers }}",
+            "body": "={{ $json.body }}",
+            "expectedAction": "recordatorios_confirmacion"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "headers",
+              "displayName": "headers",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "object"
+            },
+            {
+              "id": "body",
+              "displayName": "body",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "object"
+            },
+            {
+              "id": "expectedAction",
+              "displayName": "expectedAction",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            }
+          ]
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "name": "Solicitud válida",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        448,
+        128
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.valid }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "name": "Preparar recordatorios",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        48
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// Construye los mensajes. En modo 'simulacion' no se envía nada: el canal real (WhatsApp Cloud API)\n// no está conectado ni autorizado. Cualquier otro modo se rechaza explícitamente.\nconst { payload, idempotencyKey } = $input.first().json;\nif (payload.mode !== 'simulacion') {\n  return [{ json: { ok: false, status: 409, error: 'Canal de envío real no habilitado. Solo se admite mode=simulacion.' } }];\n}\nconst preparados = [];\nconst omitidos = [];\nfor (const a of payload.appointments) {\n  if (a.status !== 'programada') { omitidos.push({ appointmentId: a.id, motivo: 'ya_confirmada' }); continue; }\n  if (!a.consentContact) { omitidos.push({ appointmentId: a.id, paciente: a.patient, motivo: 'sin_consentimiento' }); continue; }\n  if (a.optedOut) { omitidos.push({ appointmentId: a.id, paciente: a.patient, motivo: 'baja_solicitada' }); continue; }\n  if (!a.phone) { omitidos.push({ appointmentId: a.id, paciente: a.patient, motivo: 'sin_telefono' }); continue; }\n  const nombre = String(a.patient).split(' ')[0];\n  preparados.push({\n    appointmentId: a.id, paciente: a.patient, canal: 'whatsapp', destino: a.phone, estadoEnvio: 'simulado',\n    mensaje: 'Hola ' + nombre + ', le recordamos su cita en ' + payload.clinic.name + ' el ' + payload.dateLabel + ' a las ' + a.time + ' (' + a.service + '). Responda SI para confirmar o REPROGRAMAR si necesita otro horario. Si no desea recibir recordatorios, responda BAJA.',\n  });\n}\nreturn [{ json: { ok: true, status: 200, workflow: 'recordatorios_confirmacion', modo: 'simulacion', idempotencyKey, executionId: $execution.id, enviadosReales: 0, preparados, omitidos } }];"
+      }
+    },
+    {
+      "name": "Preparación correcta",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        896,
+        48
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.ok }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "name": "Responder resultado",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1120,
+        0
+      ],
+      "parameters": {
+        "respondWith": "firstIncomingItem",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "name": "Responder error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1120,
+        224
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: false, error: $json.error }) }}",
+        "options": {
+          "responseCode": "={{ $json.status }}"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Recibir solicitud": {
+      "main": [
+        [
+          {
+            "node": "Validar solicitud",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validar solicitud": {
+      "main": [
+        [
+          {
+            "node": "Solicitud válida",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Solicitud válida": {
+      "main": [
+        [
+          {
+            "node": "Preparar recordatorios",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Responder error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar recordatorios": {
+      "main": [
+        [
+          {
+            "node": "Preparación correcta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparación correcta": {
+      "main": [
+        [
+          {
+            "node": "Responder resultado",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Responder error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "executionTimeout": 60,
+    "saveDataSuccessExecution": "all",
+    "saveDataErrorExecution": "all"
+  }
+}
